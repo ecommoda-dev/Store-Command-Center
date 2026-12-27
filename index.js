@@ -24,7 +24,7 @@
 // ══════════════════════════════════════════════════════
 const TOOL_NAME      = 'store_command_center';
 const WORKER_VERSION = 'v1.0.1';
-const CACHE_VERSION  = 'v1';   // ⬆️ يزيد مع أي تغيير في قائمة حقول GraphQL
+const CACHE_VERSION  = 'v2';   // ⬆️ يزيد مع أي تغيير في قائمة حقول GraphQL · v2: exchangeLineItems `lineItem` → `lineItems` (2026-10)
 
 // حدود منسوخة حرفيًا من عقد البيانات §3/§4/§5 — ممنوع تتغيّر من غير عقد جديد
 const LINE_ITEMS_PAGE     = 25;   // lineItems(first: 25) — السقف المطلق للداشبورد
@@ -479,7 +479,7 @@ const STAGE2_QUERY = `
             }
             exchangeLineItems(first: ${EXCHANGE_LINES_PAGE}) {
               pageInfo { hasNextPage }
-              nodes { lineItem { id } }
+              nodes { lineItems { id } }
             }
           }
         }
@@ -778,12 +778,16 @@ function computeBoxes(stage1Orders, stage2Map) {
       const exchangeLines = ret.exchangeLineItems?.nodes || [];
       const isExchange = exchangeLines.length > 0;
 
+      // 2026-10: `ExchangeLineItem.lineItem` deprecated (بيرجّع أول سطر بس) → `lineItems` (قايمة) — كل سطر
+      // مرتبط بيتعلّم بديل؛ مع سطر واحد النتيجة نفسها بالظبط.
       for (const el of exchangeLines) {
-        const lid = el.lineItem?.id;
-        if (!lid) continue;
-        const prev = replacementByLineId.get(lid);
-        if (!prev || (isSettled && prev !== 'settled')) {
-          replacementByLineId.set(lid, isSettled ? 'settled' : 'unsettled');
+        for (const li of (el.lineItems || [])) {
+          const lid = li?.id;
+          if (!lid) continue;
+          const prev = replacementByLineId.get(lid);
+          if (!prev || (isSettled && prev !== 'settled')) {
+            replacementByLineId.set(lid, isSettled ? 'settled' : 'unsettled');
+          }
         }
       }
 
