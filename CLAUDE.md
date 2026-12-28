@@ -150,11 +150,11 @@ node test/browser-test.mjs   # 75 فحص في متصفح حقيقي
 
 | المهارة | الإصدار | آخر تحديث |
 |---|---|---|
-| `ecommoda-worker-builder` | v3.8.0 | الحارس الديناميكي لقيم اللوج (الطبقة ٥ — Step 7-ج) |
+| `ecommoda-worker-builder` | v4.6.1 | 28-12-2026 · v1.2.0: حراسة `limit`/`offset` · `OAUTH_MAX_ATTEMPTS` · حارس السر بـ `typeof` · `extensions.cost` · سطرين التطبيق والإصدار في `diag` · التشيك v3.2 (دالة فلتر القراءة اتسمّت `logFilterWhere` بدل `logWhere` عشان التشيك مايعتبرهاش نداء كتابة) · قبلها v3.8.0: الحارس الديناميكي لقيم اللوج (الطبقة ٥ — Step 7-ج) |
 | `ecommoda-constants` | v6.5.0 (§1 API Version فقط — باقي البنود ماتراجعتش) | ترقية Shopify Admin API لـ `2026-10` · قبلها v3.1.0: جدول `log_value_alerts` (§2) وحقل `tool` لكل قيمة في `log-values.json` (§7.1) |
 | `shopify-graphql-helper` | v3.4.0 (§1B ترقية 2026-10 فقط — باقي البنود ماتراجعتش) | كل وثائق GraphQL اتفحصت على 2026-10 (probe) — PASS بعد هجرة `exchangeLineItems.lineItems` |
 
-آخر مطابقة: 27-12-2026 · `index.js` v1.1.0
+آخر مطابقة: 28-12-2026 · `index.js` v1.2.0
 ✅ `ExchangeLineItem.lineItem` (deprecated على 2026-10 — الـ Shopify MCP بيرفضه، بيرجّع أول سطر بس) اتنقل لـ
 `lineItems { id }` في `STAGE2_QUERY` (commit fix قبل commit الإصدار · `CACHE_VERSION` v1 → v2). كل وثائق GraphQL (٤)
 PASS على 2026-10 **بعد** الهجرة دي (قبلها `STAGE2_QUERY` كان بيترفض على الـ MCP)، والاستعلام الجديد اتشغّل قراءة حيّة.

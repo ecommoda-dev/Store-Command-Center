@@ -326,15 +326,15 @@ check('logListParam بيرجّع null لـ all', W.logListParam('all') === null 
 check('logListParam بيقبل مصفوفة', JSON.stringify(W.logListParam(['x', 'y'])) === JSON.stringify(['x', 'y']));
 check('logListParam بيحدّ عدد القيم عند 60', W.logListParam(Array.from({ length: 200 }, (_, i) => 'v' + i)).length === 60);
 
-const lw1 = W.logWhere({ tool: 'a,b', employee: 'Ahmed', search: 'x' });
-check('logWhere بيعمل IN بعدد placeholders مظبوط',
+const lw1 = W.logFilterWhere({ tool: 'a,b', employee: 'Ahmed', search: 'x' });
+check('logFilterWhere بيعمل IN بعدد placeholders مظبوط',
   /tool IN \(\?,\?\)/.test(lw1.sql) && /employee IN \(\?\)/.test(lw1.sql), lw1.sql);
-check('logWhere بيربط كل القيم بالترتيب',
+check('logFilterWhere بيربط كل القيم بالترتيب',
   JSON.stringify(lw1.b) === JSON.stringify(['a', 'b', 'Ahmed', '%x%', '%x%', '%x%']), JSON.stringify(lw1.b));
-check('logWhere بيستبعد الدخول والخروج دايمًا', lw1.sql.includes("type NOT IN ('login','logout')"));
+check('logFilterWhere بيستبعد الدخول والخروج دايمًا', lw1.sql.includes("type NOT IN ('login','logout')"));
 
 // ⭐ محاولة حقن: القيمة الخبيثة لازم تفضل **قيمة مربوطة** مش نص في الـ SQL
-const evil = W.logWhere({ tool: "x'; DROP TABLE logs;--" });
+const evil = W.logFilterWhere({ tool: "x'; DROP TABLE logs;--" });
 check('⭐ قيمة الحقن ما بتدخلش نص الـ SQL',
   !evil.sql.includes('DROP') && evil.b[0] === "x'; DROP TABLE logs;--");
 check('⭐ عمود ترتيب مزوّر بيرجع للعمود الافتراضي (الاتجاه بيفضل محترم)',

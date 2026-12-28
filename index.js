@@ -1,7 +1,21 @@
 // ══════════════════════════════════════════════════════════════════
-// Store Command Center Worker — مركز قيادة المتجر (v1.1.0)
+// Store Command Center Worker — مركز قيادة المتجر (v1.2.0)
 //
-// skills: ecommoda-worker-builder v3.8.0 · ecommoda-constants v6.5.0 · shopify-graphql-helper v3.4.0
+// skills: ecommoda-worker-builder v4.6.1 · ecommoda-constants v6.5.0 · shopify-graphql-helper v3.4.0 — 28-12-2026
+//
+// v1.2.0 (28-12-2026): ecommoda-worker-builder v3.8.0 → v4.6.1 — صفر تغيير في الأرقام أو الاستعلامات:
+//   - get_logs: `limit`/`offset` بحراسة Number.isFinite + clamp (نفس الافتراضي 100 والحد 100).
+//   - logOrderBy: `Object.hasOwn` على LOG_SORTABLE (مفتاح زي `constructor` كان بيرجّع دالة
+//     بتتلزق في الـ SQL → 500). نفس النتيجة بالحرف لأي قيمة تانية.
+//   - حارس WORKER_SECRET بقى `typeof … !== 'string' || !trim()` — نفس رسالة 500 و`step: 'env'`.
+//   - getAccessToken: retry/backoff بـ `OAUTH_MAX_ATTEMPTS = 3` على 429/5xx وفشل الشبكة،
+//     ونفس شكل الخطأ (`fail('oauth', …)`).
+//   - shopifyGQL: ثابت واحد `SHOPIFY_API_VERSION` + التقاط `extensions.cost` (`_lastThrottle` ·
+//     `_lastQueryCost`) — قياس بس، صفر اعتماد.
+//   - diag: سطرين `تطبيق شوبيفاي (Custom App)` + `شوبيفاي API version` بنفس شكل `{ name, ok, detail }`.
+//     ⚠️ سطور ℹ️ (throttleStatus · actualQueryCost) **ما اتضافتش** هنا: واجهة الأداة بتعرض
+//     `c.ok ? ✅ : ❌`، فسطر من غير ok كان هيبان ❌.
+//   - check-log-values.mjs → v3.2.
 //
 // v1.1.0 (27-12-2026): ترقية Shopify Admin API `2026-01` → `2026-10` (URL الـ GraphQL في
 //   shopifyGQL) + قبلها (commit fix منفصل): `ExchangeLineItem.lineItem` → `lineItems` في
@@ -31,7 +45,9 @@
 // §CONSTANTS
 // ══════════════════════════════════════════════════════
 const TOOL_NAME      = 'store_command_center';
-const WORKER_VERSION = 'v1.1.0';
+const WORKER_VERSION = 'v1.2.0';
+// ecommoda-constants §1 — مصدر واحد للإصدار: shopifyGQL و diagShopifyApp بيقروا الثابت ده.
+const SHOPIFY_API_VERSION = '2026-10';
 const CACHE_VERSION  = 'v2';   // ⬆️ يزيد مع أي تغيير في قائمة حقول GraphQL · v2: exchangeLineItems `lineItem` → `lineItems` (2026-10)
 
 // حدود منسوخة حرفيًا من عقد البيانات §3/§4/§5 — ممنوع تتغيّر من غير عقد جديد
@@ -332,25 +348,50 @@ function cusumChangePoint(series, k = 0.5, h = 4) {
 // ══════════════════════════════════════════════════════
 // §SHOPIFY
 // ══════════════════════════════════════════════════════
+// ⚠️ التوكن مشترك بين كل Workers الستاك (نفس الـ Custom App) — فشل OAuth عابر لازم
+//    يتعافى بدل ما يتحوّل لفشل كامل (worker-builder ⑯ ②). الاسم `OAUTH_MAX_ATTEMPTS` مقصود.
+//    نفس شكل الخطأ اللي قبل كده (`fail('oauth', …)`) — الواجهة بتعرض `step`.
+const OAUTH_MAX_ATTEMPTS = 3;
+
 async function getAccessToken(env) {
-  const resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/oauth/access_token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      client_id: env.CLIENT_ID, client_secret: env.CLIENT_SECRET, grant_type: 'client_credentials',
-    }),
-  });
-  if (!resp.ok) throw fail('oauth', 'فشل تسجيل الدخول لـ Shopify', `OAuth failed: ${resp.status}`);
-  const data = await resp.json();
-  if (!data.access_token) throw fail('oauth', 'فشل تسجيل الدخول لـ Shopify', 'No access_token in OAuth response');
-  return data.access_token;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= OAUTH_MAX_ATTEMPTS; attempt++) {
+    let resp;
+    try {
+      resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/oauth/access_token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: env.CLIENT_ID, client_secret: env.CLIENT_SECRET, grant_type: 'client_credentials',
+        }),
+      });
+    } catch (e) {
+      lastErr = fail('oauth', 'فشل تسجيل الدخول لـ Shopify', `OAuth network error: ${e.message}`);
+      if (attempt < OAUTH_MAX_ATTEMPTS) { await sleep(400 * attempt); continue; }
+      throw lastErr;
+    }
+    if (!resp.ok) {
+      const retriable = resp.status === 429 || resp.status >= 500;
+      lastErr = fail('oauth', 'فشل تسجيل الدخول لـ Shopify', `OAuth failed: ${resp.status}`);
+      if (retriable && attempt < OAUTH_MAX_ATTEMPTS) { await sleep(700 * attempt); continue; }
+      throw lastErr;
+    }
+    const data = await resp.json();
+    if (!data.access_token) throw fail('oauth', 'فشل تسجيل الدخول لـ Shopify', 'No access_token in OAuth response');
+    return data.access_token;
+  }
+  throw lastErr || fail('oauth', 'فشل تسجيل الدخول لـ Shopify', 'OAuth: unknown failure');
 }
 
 // ⚠️ الحارس إلزامي (worker-builder Step 5A ①). `return resp.json()` المجرّدة بتحوّل
 // أي 401/429/5xx أو رد HTML لـ "نجاح صامت ببيانات فاضية" — وفي داشبورد ده بينتج
 // **رقم ناقص شكله سليم**، وهو بالظبط أسوأ حاجة ممكنة هنا.
+// ⚠️ تكلفة الاستعلام (worker-builder ⑮): `throttleStatus` (الرصيد المتبقي) و`actualQueryCost`
+//    (النداء ده كلّف كام) بيتلقطوا من كل رد — للقياس بس، صفر اعتماد من الواجهة.
+let _lastThrottle = null, _lastQueryCost = null;
+
 async function shopifyGQL(env, token, query, variables = {}) {
-  const resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/2026-10/graphql.json`, {
+  const resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
     body: JSON.stringify({ query, variables }),
@@ -365,7 +406,43 @@ async function shopifyGQL(env, token, query, variables = {}) {
   if (!data || (data.data === undefined && data.errors === undefined)) {
     throw new Error('Shopify GraphQL رجّع رد فاضي (لا data ولا errors)');
   }
+  if (data.extensions?.cost) {
+    const c = data.extensions.cost;
+    if (c.throttleStatus) _lastThrottle = c.throttleStatus;
+    const op = (String(query).match(/\b(?:query|mutation)\s+(\w+)/) || [])[1] || 'shopify';
+    _lastQueryCost = { op, requested: c.requestedQueryCost ?? null, actual: c.actualQueryCost ?? null };
+  }
   return data;
+}
+
+// ─── §DIAG::shopifyApp — سطرين إلزاميين في `?action=diag` (worker-builder ⑨) ───
+// ① أنهي Custom App الـ Worker واخد منه صلاحياته ② الإصدار المطلوب ↔ اللي شوبيفاي نفّذت بيه فعلًا.
+// مستقلة بنداءها، ومابترميش — الفشل سطر أحمر لوحده. (منسوخة كما هي من templates/worker-skeleton.js)
+async function diagShopifyApp(env, token, apiVersion) {
+  const A = 'تطبيق شوبيفاي (Custom App)', V = 'شوبيفاي API version';
+  try {
+    const resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/${apiVersion}/graphql.json`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
+      body: JSON.stringify({ query: '{ currentAppInstallation { app { title apiKey } } }' }),
+    });
+    const served = resp.headers.get('X-Shopify-API-Version');
+    const version = {
+      ok: served === apiVersion, label: V,
+      detail: served
+        ? `المطلوب ${apiVersion} · الفعلي ${served}` + (served === apiVersion ? '' : ' — الأداة شغّالة على إصدار غير المكتوب في الكود')
+        : `المطلوب ${apiVersion} · شوبيفاي ما رجّعتش الهيدر X-Shopify-API-Version`,
+    };
+    const data = await resp.json().catch(() => null);
+    const app = data?.data?.currentAppInstallation?.app;
+    const why = data?.errors?.map?.(e => e.message).join(' | ') || `HTTP ${resp.status}`;
+    return [
+      { ok: !!app?.title, label: A, detail: app?.title ? `${app.title} · Client ID ${app.apiKey}` : `تعذّر — ${why}` },
+      version,
+    ];
+  } catch (e) {
+    return [{ ok: false, label: A, detail: e.message }, { ok: false, label: V, detail: `المطلوب ${apiVersion} · ${e.message}` }];
+  }
 }
 
 // §SHOPIFY::shopifyWithRetry — إعادة المحاولة على THROTTLED فقط.
@@ -2319,7 +2396,7 @@ function logListParam(v) {
   return arr.length ? arr.slice(0, LOG_MAX_FILTER_VALUES) : null;
 }
 
-function logWhere({ tool = null, employee = null, type = null, search = null } = {}) {
+function logFilterWhere({ tool = null, employee = null, type = null, search = null } = {}) {
   let sql = "SELECT __COLS__ FROM logs WHERE type NOT IN ('login','logout')";
   const b = [];
   const inClause = (col, vals) => {
@@ -2337,27 +2414,28 @@ function logWhere({ tool = null, employee = null, type = null, search = null } =
 // ⚠️ الترتيب من whitelist بس. الاسم اللي جاي من المستخدم مبيدخلش الـ SQL أبدًا —
 // بندوّر عليه في LOG_SORTABLE وبناخد **القيمة** المكتوبة عندنا، مش المدخل.
 function logOrderBy(sort, dir) {
-  const col = LOG_SORTABLE[sort] || 'timestamp';
+  // `Object.hasOwn` — `LOG_SORTABLE['constructor']` كانت بترجّع دالة بتتلزق في الـ SQL (v1.2.0)
+  const col = Object.hasOwn(LOG_SORTABLE, String(sort)) ? LOG_SORTABLE[sort] : 'timestamp';
   const d = String(dir).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
   // ثانوي بالتاريخ عشان الصفحات تبقى ثابتة لما يكون العمود فيه قيم مكرّرة كتير
   return col === 'timestamp' ? ` ORDER BY timestamp ${d}` : ` ORDER BY ${col} ${d}, timestamp DESC`;
 }
 
 async function getLogs(db, { tool = null, employee = null, type = null, search = null, sort = 'timestamp', dir = 'desc', limit = 100, offset = 0 } = {}) {
-  const { sql, b } = logWhere({ tool, employee, type, search });
+  const { sql, b } = logFilterWhere({ tool, employee, type, search });
   const q = sql.replace('__COLS__', '*') + logOrderBy(sort, dir) + ' LIMIT ? OFFSET ?';
   b.push(Math.min(limit, 100), offset);
   return (await db.prepare(q).bind(...b).all()).results;
 }
 
 async function getLogsCount(db, { tool = null, employee = null, type = null, search = null } = {}) {
-  const { sql, b } = logWhere({ tool, employee, type, search });
+  const { sql, b } = logFilterWhere({ tool, employee, type, search });
   const row = await db.prepare(sql.replace('__COLS__', 'COUNT(*) as total')).bind(...b).first();
   return row?.total ?? 0;
 }
 
 async function getLogsExport(db, { tool = null, employee = null, type = null, search = null, sort = 'timestamp', dir = 'desc' } = {}) {
-  const { sql, b } = logWhere({ tool, employee, type, search });
+  const { sql, b } = logFilterWhere({ tool, employee, type, search });
   const q = sql.replace('__COLS__', '*') + logOrderBy(sort, dir) + ' LIMIT 2000';
   return (await db.prepare(q).bind(...b).all()).results;
 }
@@ -2457,7 +2535,8 @@ export default {
     // Promote (أشهر عطل في الستاك)، `env.WORKER_SECRET` بتبقى undefined والمقارنة
     // بتبقى مع النص الحرفي "Bearer undefined" — يعني أي حد يبعت الهيدر ده ياخد
     // كل البيانات. الفشل الصريح أأمن ألف مرة من الباب المفتوح.
-    if (!env.WORKER_SECRET) {
+    // v1.2.0: `typeof` + `trim()` (worker-builder Step 8) — قيمة مسافات بس كانت بتعدّي `!env.WORKER_SECRET`.
+    if (typeof env.WORKER_SECRET !== 'string' || !env.WORKER_SECRET.trim()) {
       return json({ error: 'WORKER_SECRET غير مضبوط على الـ Worker — أضفه من الإعدادات ثم اعمل Promote', step: 'env' }, 500);
     }
     // WORKER_SECRET على كل الطلبات — تسجيل دخول الموظف طبقة **فوق** ده مش بديل عنه
@@ -2524,14 +2603,20 @@ export default {
         }
         checks.push({ name: 'DASH_KV binding', ok: !!env.DASH_KV, detail: env.DASH_KV ? 'مربوط' : 'مش مربوط' });
         checks.push({ name: 'DB binding (D1)', ok: !!env.DB, detail: env.DB ? 'مربوط' : 'مش مربوط' });
-        let shopifyOk = false, shopifyDetail = '';
+        let shopifyOk = false, shopifyDetail = '', diagToken = null;
         try {
-          const t = await getAccessToken(env);
+          const t = diagToken = await getAccessToken(env);
           const r = await shopifyGQL(env, t, '{ shop { name currencyCode } }');
           shopifyOk = !!r?.data?.shop;
           shopifyDetail = shopifyOk ? `${r.data.shop.name} · ${r.data.shop.currencyCode}` : JSON.stringify(r).slice(0, 120);
         } catch (e) { shopifyDetail = e.message.slice(0, 160); }
         checks.push({ name: 'Shopify OAuth + GraphQL', ok: shopifyOk, detail: shopifyDetail });
+        // التطبيق والإصدار (worker-builder ⑨ · v1.2.0) — بنفس شكل `{ name, ok, detail }` اللي الواجهة بتقراه.
+        const appRows = diagToken
+          ? await diagShopifyApp(env, diagToken, SHOPIFY_API_VERSION)
+          : [{ ok: false, label: 'تطبيق شوبيفاي (Custom App)', detail: 'تعذّر — مفيش توكن (راجع سطر Shopify OAuth)' },
+             { ok: false, label: 'شوبيفاي API version', detail: `المطلوب ${SHOPIFY_API_VERSION} · تعذّر — مفيش توكن` }];
+        for (const r of appRows) checks.push({ name: r.label, ok: r.ok, detail: r.detail });
         let d1Ok = false, d1Detail = '';
         try { const r = await env.DB.prepare('SELECT COUNT(*) n FROM logs').first(); d1Ok = true; d1Detail = `${r.n} سجل`; }
         catch (e) { d1Detail = e.message.slice(0, 160); }
@@ -2757,8 +2842,11 @@ export default {
         dir:      url.searchParams.get('dir')  || 'desc',
       });
       if (action === 'get_logs') {
-        const limit   = Math.min(parseInt(url.searchParams.get('limit')  || '100', 10), 100);
-        const offset  = Math.max(parseInt(url.searchParams.get('offset') || '0', 10), 0);
+        // 🔴 parseInt('abc') → NaN · Math.min(NaN,100) → NaN → بيوصل لـ D1 كـ bind (v1.2.0)
+        const limitRaw  = parseInt(url.searchParams.get('limit')  || '100', 10);
+        const offsetRaw = parseInt(url.searchParams.get('offset') || '0',   10);
+        const limit   = Number.isFinite(limitRaw)  ? Math.min(Math.max(limitRaw, 1), 100) : 100;
+        const offset  = Number.isFinite(offsetRaw) ? Math.max(offsetRaw, 0) : 0;
         const entries = await getLogs(env.DB, { ...logQ(), limit, offset });
         return json({ ok: true, entries });
       }
@@ -2799,7 +2887,7 @@ export {
   buildAnalytics, buildInsights, buildInventory, buildCatalogIndex,
   computeBoxes, computeOrderBoxes, classifyOrderForCounts, isCancelledOrRTO,
   isCandidateForStage2, normalBucket, stageFromS2, normGov, parseSku,
-  logListParam, logOrderBy, logWhere,
+  logListParam, logOrderBy, logFilterWhere,
   wilson, twoPropZ, robustZ, median, mad, cusumChangePoint, ciDisjoint,
   cairoDay, previousRange, daysBetweenStr, addDaysStr, findVendorDupes,
   BUCKET, ORDER_BUCKET, S1, TOOL_NAME, WORKER_VERSION, CACHE_VERSION,
