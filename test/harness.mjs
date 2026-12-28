@@ -155,11 +155,15 @@ const exch = mkOrder({
 });
 const exchRet = { id: 'gid://shopify/Order/4', returns: { pageInfo: { hasNextPage: false }, nodes: [
   { status: 'CLOSED',
-    exchangeLineItems: { pageInfo: { hasNextPage: false }, nodes: [{ lineItem: { id: 'gid://shopify/LineItem/21' } }] },
+    exchangeLineItems: { pageInfo: { hasNextPage: false }, nodes: [{ lineItems: [{ id: 'gid://shopify/LineItem/21' }] }] },
     returnLineItems: { pageInfo: { hasNextPage: false }, nodes: [
       { quantity: 1, fulfillmentLineItem: { lineItem: { id: 'gid://shopify/LineItem/20' } } }] } }] } };
 check('⭐ استبدال مكتمل = أوردر عادي',
   cls(exch, exchRet) === W.ORDER_BUCKET.DELIVERY_EXCHANGE);
+// 2026-10: `exchangeLineItems.nodes[].lineItems` (قايمة) بدل `lineItem` — سطر البديل لازم يتعرف (صافي مبيعات بديل)
+const exchBoxes = W.computeBoxes([exch], s2map({ 'gid://shopify/Order/4': exchRet }));
+check('⭐ سطر البديل من exchangeLineItems.lineItems → صافي مبيعات بديل (2026-10)',
+  exchBoxes.boxes.netSalesReplacement === 1200, `netSalesReplacement=${exchBoxes.boxes.netSalesReplacement}`);
 
 // دورة مفتوحة — القطعة الراجعة ما تدخلش صافي المبيعات (باج #49572)
 // السلوك الحقيقي لشوبيفاي: currentQuantity بينزل لحظة **طلب** الإرجاع (القاعدة 7)

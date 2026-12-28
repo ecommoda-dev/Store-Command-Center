@@ -1,7 +1,15 @@
 // ══════════════════════════════════════════════════════════════════
-// Store Command Center Worker — مركز قيادة المتجر (v1.0.1)
+// Store Command Center Worker — مركز قيادة المتجر (v1.1.0)
 //
-// skills: ecommoda-worker-builder v3.8.0 · ecommoda-constants v3.1.0
+// skills: ecommoda-worker-builder v3.8.0 · ecommoda-constants v6.5.0 · shopify-graphql-helper v3.4.0
+//
+// v1.1.0 (27-12-2026): ترقية Shopify Admin API `2026-01` → `2026-10` (URL الـ GraphQL في
+//   shopifyGQL) + قبلها (commit fix منفصل): `ExchangeLineItem.lineItem` → `lineItems` في
+//   STAGE2_QUERY — deprecated على 2026-10 والـ Shopify MCP بيرفضه؛ كل سطر في القايمة بيتعلّم
+//   بديل (مع سطر واحد النتيجة نفسها) → CACHE_VERSION v1 → v2 (قايمة الحقول اتغيّرت).
+//   كل وثائق GraphQL (٤) اتفحصت على 2026-10 (probe) — PASS بعد الهجرة دي، والاستعلام الجديد
+//   اتشغّل قراءة حيّة على الـ MCP. الكتالوج على 2026-10 بيشوف كمان الكوليكشنز
+//   اللي على نموذج CollectionSource (كانت بتتفلتر بصمت على الإصدارات الأقدم).
 //
 // المراجع الملزِمة:
 //   docs/DATA-CONTRACT.md                        (عقد البيانات — v1.0.0)
@@ -23,8 +31,8 @@
 // §CONSTANTS
 // ══════════════════════════════════════════════════════
 const TOOL_NAME      = 'store_command_center';
-const WORKER_VERSION = 'v1.0.1';
-const CACHE_VERSION  = 'v1';   // ⬆️ يزيد مع أي تغيير في قائمة حقول GraphQL
+const WORKER_VERSION = 'v1.1.0';
+const CACHE_VERSION  = 'v2';   // ⬆️ يزيد مع أي تغيير في قائمة حقول GraphQL · v2: exchangeLineItems `lineItem` → `lineItems` (2026-10)
 
 // حدود منسوخة حرفيًا من عقد البيانات §3/§4/§5 — ممنوع تتغيّر من غير عقد جديد
 const LINE_ITEMS_PAGE     = 25;   // lineItems(first: 25) — السقف المطلق للداشبورد
@@ -342,7 +350,7 @@ async function getAccessToken(env) {
 // أي 401/429/5xx أو رد HTML لـ "نجاح صامت ببيانات فاضية" — وفي داشبورد ده بينتج
 // **رقم ناقص شكله سليم**، وهو بالظبط أسوأ حاجة ممكنة هنا.
 async function shopifyGQL(env, token, query, variables = {}) {
-  const resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/2026-01/graphql.json`, {
+  const resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/2026-10/graphql.json`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
     body: JSON.stringify({ query, variables }),
@@ -479,7 +487,7 @@ const STAGE2_QUERY = `
             }
             exchangeLineItems(first: ${EXCHANGE_LINES_PAGE}) {
               pageInfo { hasNextPage }
-              nodes { lineItem { id } }
+              nodes { lineItems { id } }
             }
           }
         }
@@ -778,12 +786,16 @@ function computeBoxes(stage1Orders, stage2Map) {
       const exchangeLines = ret.exchangeLineItems?.nodes || [];
       const isExchange = exchangeLines.length > 0;
 
+      // 2026-10: `ExchangeLineItem.lineItem` deprecated (بيرجّع أول سطر بس) → `lineItems` (قايمة) — كل سطر
+      // مرتبط بيتعلّم بديل؛ مع سطر واحد النتيجة نفسها بالظبط.
       for (const el of exchangeLines) {
-        const lid = el.lineItem?.id;
-        if (!lid) continue;
-        const prev = replacementByLineId.get(lid);
-        if (!prev || (isSettled && prev !== 'settled')) {
-          replacementByLineId.set(lid, isSettled ? 'settled' : 'unsettled');
+        for (const li of (el.lineItems || [])) {
+          const lid = li?.id;
+          if (!lid) continue;
+          const prev = replacementByLineId.get(lid);
+          if (!prev || (isSettled && prev !== 'settled')) {
+            replacementByLineId.set(lid, isSettled ? 'settled' : 'unsettled');
+          }
         }
       }
 
