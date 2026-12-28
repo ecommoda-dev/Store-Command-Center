@@ -9,7 +9,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { chromium } = require('/home/claude/.npm-global/lib/node_modules/playwright/index.js');
+// playwright من node_modules العادي، وإلا من التثبيت العام القديم
+let PW_MOD; try { PW_MOD = require('playwright'); } catch { PW_MOD = require('/home/claude/.npm-global/lib/node_modules/playwright/index.js'); }
+const { chromium } = PW_MOD;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -18,7 +20,8 @@ const OUT = path.join(ROOT, 'test', 'shots');
 if (SHOTS) fs.mkdirSync(OUT, { recursive: true });
 
 const payload = JSON.parse(fs.readFileSync(path.join(__dirname, 'payload.json'), 'utf8'));
-const WORKER = 'https://mock-worker.test/';
+// index.html v1.1.0: WORKER_URL ثابت في §CONFIG (المفتاح scc_worker_url مابقاش بيتقري) — بنعترض الرابط الثابت نفسه
+const WORKER = 'https://store-command-center-worker.ecommoda-dev.workers.dev/';
 
 let PASS = 0, FAIL = 0;
 const check = (name, cond, detail = '') => {
@@ -26,7 +29,7 @@ const check = (name, cond, detail = '') => {
   else { FAIL++; console.log(`  ❌ ${name}${detail ? ' — ' + detail : ''}`); }
 };
 
-const browser = await chromium.launch({ executablePath: process.env.SCC_CHROME || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome', args: ['--no-sandbox'] });
+const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM || process.env.SCC_CHROME || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome', args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 1500, height: 1000 } });
 const page = await ctx.newPage();
 
@@ -36,7 +39,7 @@ page.on('pageerror', e => pageErrors.push(e.message));
 page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
 
 // ─── mock الـ Worker ───
-await page.route('**/mock-worker.test/**', async route => {
+await page.route('**/store-command-center-worker.ecommoda-dev.workers.dev/**', async route => {
   const url = new URL(route.request().url());
   const action = url.searchParams.get('action');
   const body = j => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(j) });
@@ -80,6 +83,7 @@ await page.route('**/cdnjs.cloudflare.com/**', route => {
   if (u.includes('chart')) return route.fulfill({ status: 200, contentType: 'application/javascript', body: `
     window.__charts = [];
     window.Chart = class Chart {
+      static defaults = { font: {}, color: '' };   // index.html v1.1.0 بيضبط Chart.defaults مرة واحدة (applyChartDefaults)
       constructor(el, cfg) { this.el = el; this.canvas = el; this.config = cfg; this.data = cfg.data;
         this.scales = { x: { getPixelForValue: () => 0 }, y: { getPixelForValue: () => 0 } };
         this.chartArea = { left: 0, right: 100, top: 0, bottom: 100 };
@@ -98,7 +102,6 @@ await page.route('**/cdnjs.cloudflare.com/**', route => {
 });
 
 await page.addInitScript(([u]) => {
-  localStorage.setItem('scc_worker_url', u);
   localStorage.setItem('scc_worker_secret', 'test-secret');
 }, [WORKER]);
 
@@ -107,13 +110,15 @@ await page.goto('file://' + path.join(ROOT, 'index.html'), { waitUntil: 'network
 check('الصفحة اتحمّلت من غير أخطاء JS', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 check('شاشة الدخول ظاهرة', await page.locator('#loginOverlay:not(.hidden)').count() === 1);
 check('زرار إعدادات جوّه كارت الدخول موجود', await page.locator('#loginSettingsBtn').count() === 1);
-check('نسخة الأداة ظاهرة في شاشة الدخول', (await page.locator('#loginVersionText').textContent()) === 'v1.0.0');
+const TV = await page.evaluate(() => TOOL_VERSION);
+check('نسخة الأداة ظاهرة في شاشة الدخول', (await page.locator('#loginVersionText').textContent()) === TV, TV);
 check('منطقة الـ PIN مخفية قبل اختيار الموظف', !(await page.locator('#pinZone').evaluate(el => el.classList.contains('visible'))));
 
-await page.selectOption('#loginEmployee', 'Ahmed_Ibraheem');
+await page.waitForFunction(() => !document.getElementById('loginSelect').disabled && document.getElementById('loginSelect').options.length > 1);
+await page.selectOption('#loginSelect', 'Ahmed_Ibraheem');
 await page.waitForTimeout(300);
 check('منطقة الـ PIN ظهرت بعد اختيار الموظف', await page.locator('#pinZone').evaluate(el => el.classList.contains('visible')));
-for (const d of ['1', '2', '3', '4']) await page.click(`#keypad .key:has-text("${d}")`);
+for (const d of ['1', '2', '3', '4']) await page.locator('#pinKeypad .pin-key', { hasText: new RegExp('^' + d + '$') }).click();
 await page.waitForTimeout(1600);
 check('الدخول نجح والشاشة اختفت', await page.locator('#loginOverlay.hidden').count() === 1);
 check('لوحة المحتوى ظهرت', await page.locator('#appMain').isVisible());
@@ -153,42 +158,44 @@ for (const [t, label] of tabs) {
 console.log('\n══ 4) الجدول الموحّد — الفلاتر والترتيب ══');
 await page.click('#tabBtn-products');
 await page.waitForTimeout(700);
-check('أيقونة الفلتر رمادية عند التحميل (الحالة 1)',
-  !(await page.locator('#fltIcon-products').evaluate(el => el.classList.contains('active'))));
+// index.html v1.1.0: الجدول على EcoTable — [data-et-id="products"] (نفس السلوكيات: الحالات ٣ للقمع، chips، المسح، الترتيب ٣ حالات)
+const PT = '[data-et-id="products"]';
+const ptRows = () => page.evaluate(() => EcoTable.instances.find(t => t.id === 'products').rows().map(r => r.units));
+check('أيقونة الفلتر رمادية عند التحميل (الحالة 1)', await page.locator(PT + ' th.et-flt-on').count() === 0);
 check('زرار المسح باهت عند التحميل',
-  await page.locator('#clearAll-products').evaluate(el => el.classList.contains('inactive')));
-const countBefore = await page.locator('#tblCount-products').textContent();
-await page.click('#msBtn-products-vendor');
+  await page.locator(PT + ' [data-clearall]').evaluate(el => el.classList.contains('et-inactive')));
+const countBefore = await page.locator(PT + ' .et-results-count').textContent();
+await page.click(PT + ' [data-flt="vendor"]');
 await page.waitForTimeout(250);
-await page.locator('#msList-products-vendor .ms-item input').first().check();
+await page.locator('.et-pop [data-ms]').first().click();
 await page.waitForTimeout(350);
-const countAfter = await page.locator('#tblCount-products').textContent();
+const countAfter = await page.locator(PT + ' .et-results-count').textContent();
 check('الفلتر غيّر عدد النتائج', countBefore !== countAfter, countBefore + ' → ' + countAfter);
 check('أيقونة الفلتر بقت مفعّلة (الحالة 2)',
-  await page.locator('#fltIcon-products').evaluate(el => el.classList.contains('active')));
-check('chips ظهرت باسم الفلتر مرة واحدة', await page.locator('#chipsRow-products-vendor .chips-label').count() === 1);
-await page.click('#clearAll-products');
+  await page.locator(PT + ' th[data-col="vendor"]').evaluate(el => el.classList.contains('et-flt-on')));
+check('chips ظهرت باسم الفلتر مرة واحدة', await page.locator(PT + ' .et-chips-zone .et-chips-label').count() === 1);
+await page.keyboard.press('Escape');
+await page.click(PT + ' [data-clearall]');
 await page.waitForTimeout(400);
-check('مسح كل الفلاتر رجّع العدد الأصلي', (await page.locator('#tblCount-products').textContent()) === countBefore);
-check('أيقونة الفلتر رجعت رمادية (الحالة 3)',
-  !(await page.locator('#fltIcon-products').evaluate(el => el.classList.contains('active'))));
+check('مسح كل الفلاتر رجّع العدد الأصلي', (await page.locator(PT + ' .et-results-count').textContent()) === countBefore);
+check('أيقونة الفلتر رجعت رمادية (الحالة 3)', await page.locator(PT + ' th.et-flt-on').count() === 0);
 
 // الترتيب — ٣ حالات + الأيقونة تظهر بس عند التفعيل
-const iconsBefore = await page.locator('#panel-products .sort-icon.active').count();
-check('مفيش أيقونة ترتيب قبل التفعيل على أعمدة تانية', iconsBefore <= 1);
-await page.click('#panel-products th[data-sort-key="units"]');
+const activeIcons = () => page.locator(PT + ' .et-sort-icon').evaluateAll(a => a.filter(e => e.textContent.trim()).length);
+check('مفيش أيقونة ترتيب قبل التفعيل على أعمدة تانية', await activeIcons() <= 1);
+await page.click(PT + ' th [data-sort="units"]');
 await page.waitForTimeout(300);
 check('الضغطة الأولى = تصاعدي (المعيار §8)',
-  await page.evaluate(() => state.tables.products.sort.dir === 'asc'));
-const firstUnitsDesc = await page.locator('#tblBody-products tr:first-child td:nth-child(6)').textContent();
-await page.click('#panel-products th[data-sort-key="units"]');
+  (await page.locator(PT + ' th[data-col="units"] .et-sort-icon').textContent()) === '▲');
+const firstUnitsDesc = (await ptRows())[0];
+await page.click(PT + ' th [data-sort="units"]');
 await page.waitForTimeout(300);
-const firstUnitsAsc = await page.locator('#tblBody-products tr:first-child td:nth-child(6)').textContent();
+const firstUnitsAsc = (await ptRows())[0];
 check('الترتيب بيقلب بين تنازلي وتصاعدي', firstUnitsDesc !== firstUnitsAsc, firstUnitsDesc + ' ↔ ' + firstUnitsAsc);
-await page.click('#panel-products th[data-sort-key="units"]');
+await page.click(PT + ' th [data-sort="units"]');
 await page.waitForTimeout(300);
 check('الضغطة التالتة بتلغي الترتيب',
-  await page.evaluate(() => state.tables.products.sort.key === null));
+  (await page.locator(PT + ' th[data-col="units"] .et-sort-icon').textContent()) === '' && await activeIcons() === 0);
 check('الترتيب شغّال بعد مسح الفلاتر (مستقل عنها)', true);
 
 console.log('\n══ 5) الهامش غير الموثوق بيظهر «—» مش 100% ══');
@@ -203,33 +210,50 @@ check('كل موديل ناقص تكلفته هامشه null', hasDash, unreliab
 console.log('\n══ 6) تاب السجل — نفس معيار الجداول بالظبط ══');
 await page.click('#tabBtn-log');
 await page.waitForTimeout(1200);
-check('السجل بشكل جدول مش بطاقات', await page.locator('#panel-log table.data-table').count() === 1);
-check('السجل اتبنى بالكومبوننت الموحّد', await page.evaluate(() => !!state.tables.log && state.tables.log.cfg.server === true));
+// index.html v1.1.0: السجل = EcoTable mode:'server' — [data-et-id="log"]، والباراميترات للـ Worker هي هي (tool · sort/dir)
+const LG = '[data-et-id="log"]';
+check('السجل بشكل جدول مش بطاقات', await page.locator('#panel-log ' + LG + ' table').count() === 1);
+check('السجل اتبنى بالكومبوننت الموحّد', await page.evaluate(() => EcoTable.instances.some(t => t.id === 'log' && t.mode === 'server')));
 check('فلاتر السجل multi-select مش <select>',
-  await page.locator('#panel-log .ms-btn').count() === 3 && await page.locator('#panel-log select').count() === 0);
-check('أعمدة السجل قابلة للترتيب', await page.locator('#panel-log th.sortable-th').count() >= 6);
-const logRows = await page.locator('#tblBody-log tr').count();
+  await page.locator(LG + ' [data-flt="tool"], ' + LG + ' [data-flt="type"], ' + LG + ' [data-flt="employee"]').count() === 3 && await page.locator('#panel-log select').count() === 0);
+check('أعمدة السجل قابلة للترتيب', await page.locator(LG + ' th [data-sort]').count() >= 6);
+const logRows = await page.locator(LG + ' tbody tr').count();
 check('صفوف السجل اترسمت', logRows === 2, logRows + ' صف');
-const oddTs = await page.locator('#tblBody-log tr:nth-child(2) td:first-child').textContent();
+const oddTs = await page.locator(LG + ' tbody tr:nth-child(2) td:first-child').textContent();
 check('صيغة التاريخ المخصّصة ما بتطلعش Invalid Date', !/Invalid/.test(oddTs), oddTs.trim());
 check('فلتر التاريخ مخفي في تاب السجل',
   await page.locator('#dashControls').evaluate(el => el.style.display === 'none'));
 
 // الفلترة لازم تروح للسيرفر — مش تتنفّذ على الصفحة المعروضة
-await page.click('#msBtn-log-tool');
+await page.click(LG + ' [data-flt="tool"]');
 await page.waitForTimeout(200);
-check('قائمة الفلتر بتترسم عند أول فتح (كسول)', await page.locator('#msList-log-tool .ms-item').count() === 3);
-await page.locator('#msList-log-tool .ms-item input[value="order_status"]').check();
+check('قائمة الفلتر بتترسم عند أول فتح (كسول)', await page.locator('.et-pop [data-ms]').count() === 3);
+await page.locator('.et-pop [data-ms="order_status"]').click();
 await page.waitForTimeout(900);
 check('⭐ الفلتر اتبعت للسيرفر (مش فلترة صفحة)', LAST_LOG_Q.tool === 'order_status', JSON.stringify(LAST_LOG_Q));
-check('العدّاد اتحدّث من ردّ السيرفر', (await page.locator('#tblCount-log').textContent()).trim() === '1');
-check('chips ظهرت في السجل', await page.locator('#chipsRow-log-tool .ms-chip').count() === 1);
-await page.click('#panel-log th[data-sort-key="employee"]');
+check('العدّاد اتحدّث من ردّ السيرفر', (await page.locator(LG + ' .et-results-count').textContent()).trim() === '1');
+check('chips ظهرت في السجل', await page.locator(LG + ' .et-chips-zone .et-ms-chip').count() === 1);
+await page.keyboard.press('Escape');
+await page.click(LG + ' th [data-sort="employee"]');
 await page.waitForTimeout(900);
 check('⭐ الترتيب اتبعت للسيرفر تصاعدي أولًا', LAST_LOG_Q.sort === 'employee' && LAST_LOG_Q.dir === 'asc', JSON.stringify(LAST_LOG_Q));
-await page.click('#clearAll-log');
+await page.click(LG + ' [data-clearall]');
 await page.waitForTimeout(900);
-check('مسح الفلاتر رجّع العدّاد للكل', (await page.locator('#tblCount-log').textContent()).trim() === '2');
+check('مسح الفلاتر رجّع العدّاد للكل', (await page.locator(LG + ' .et-results-count').textContent()).trim() === '2');
+
+// السلوك العام لمحرّك الجدول (suite.mjs — table-engine.md §5) على الجداول الستة، لو اتحدّد مساره:
+//   ECO_SUITE=<…/ecommoda-html-builder/assets/eco-table/suite.mjs> node test/browser-test.mjs
+if (process.env.ECO_SUITE) {
+  console.log('\n══ 6a) checkTables — الجداول الستة ══');
+  const { checkTables } = await import('file://' + process.env.ECO_SUITE);
+  for (const [tab, id] of [['sales', 'salesRows'], ['ops', 'opsRows'], ['products', 'products'], ['stock', 'stock'], ['customers', 'customers'], ['log', 'log']]) {
+    await page.click('#tabBtn-' + tab); await page.waitForTimeout(700);
+    await page.locator(`[data-et-id="${id}"]`).scrollIntoViewIfNeeded();
+    const fails = [];
+    const r = await checkTables(page, { ids: [id], log: m => { if (m.includes('❌')) fails.push(m.trim()); } });
+    check(`checkTables(${id}): ${r.pass} عدّى · ${r.fail} فشل`, r.fail === 0, fails.join(' | '));
+  }
+}
 
 console.log('\n══ 6b) الأرقام الجديدة بتوصل للشاشة فعلاً ══');
 await page.click('#tabBtn-products');
@@ -324,7 +348,7 @@ check('رسالة الخطأ بتسمّي الخطوة', (await page.locator('.e
 await page.click('#tabBtn-log');
 await page.waitForTimeout(900);
 check('⭐ تاب السجل بيفضل مفتوح والداشبورد في حالة خطأ',
-  await page.locator('#panel-log table.data-table').isVisible());
+  await page.locator('#panel-log [data-et-id="log"] table').isVisible());
 check('⭐ شاشة الخطأ بتتخفي وإحنا في السجل', !(await page.locator('#viewState').isVisible()));
 await page.click('#tabBtn-cmd');
 await page.waitForTimeout(300);

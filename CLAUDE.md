@@ -125,7 +125,8 @@ COALESCE(substr(datetime(substr(timestamp,1,19),'+3 hours'),1,10), substr(timest
 ```bash
 node test/harness.mjs        # 76 اختبار — الأرقام والهوية المحاسبية
 node test/make-payload.mjs   # بيولّد test/payload.json من نفس اللقطة
-node test/browser-test.mjs   # 75 فحص في متصفح حقيقي — ⚠️ لسه على DOM الجدول القديم (`#fltIcon-*` · `state.tables`)، محتاج نقل لـ EcoTable (`[data-et-id]` · `checkTables()` من suite.mjs)
+node test/browser-test.mjs   # 75 فحص في متصفح حقيقي على DOM الـ EcoTable (`[data-et-id]`) — PW_CHROMIUM لمسار كروميوم؛ ECO_SUITE=<suite.mjs> بيضيف checkTables على الجداول الستة
+# ⚠️ make-payload محتاج لقطة المتجر (SCC_DATA، الافتراضي /root/work/data) — من غيرها مفيش payload.json والفحص مايشتغلش
 ```
 
 **الهوية المحاسبية** اللي لازم تفضل صحيحة في كل تشغيل:
