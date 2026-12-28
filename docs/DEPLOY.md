@@ -133,11 +133,12 @@ https://ecommoda-dev.github.io/Store-Command-Center/
 
 | الحقل | القيمة |
 |---|---|
-| رابط الـ Worker | `https://store-command-center-worker.<account>.workers.dev` |
-| سر الـ API | نفس قيمة `API_SECRET` |
-| رابط الأدمن | `https://admin.shopify.com/store/<store>` (عشان لينكات الأوردرات) |
+| سر الـ API (`WORKER SECRET`) | نفس قيمة `WORKER_SECRET` |
 | مدة التوريد (يوم) | ٢١ افتراضيًا — بيدخل في نقطة إعادة الطلب |
 | أقل هامش مقبول % | ٢٠ افتراضيًا — بيدخل في رؤية «موديل بيبيع بهامش ضعيف» |
+
+رابط الـ Worker **مش** حقل — ثابت في الكود (`WORKER_URL` في §CONFIG بتاع `index.html` ·
+Standards #28 · `index.html` v1.1.0). لو اسم الـ Worker اتغيّر، يتعدّل هناك.
 
 القيم دي بتتخزن في `localStorage` على متصفح المستخدم. **اسم الموظف مش بيتخزن
 أبدًا** — كل فتح للصفحة بيحتاج دخول جديد.

@@ -10,7 +10,7 @@
 | **الواجهة** | https://ecommoda-dev.github.io/Store-Command-Center/ |
 | **الـ API** | Cloudflare Worker · `store-command-center-worker` |
 | **الصلاحية** | قراءة فقط — الأداة **مش** بتكتب أي حاجة على شوبيفاي |
-| **الدخول** | Universal D1 Auth (اسم + PIN) |
+| **الدخول** | Universal D1 Auth (اسم + رقم سري) · خروج تلقائي بعد ٦٠ دقيقة عدم نشاط |
 
 ---
 

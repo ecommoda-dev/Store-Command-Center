@@ -95,15 +95,22 @@ COALESCE(substr(datetime(substr(timestamp,1,19),'+3 hours'),1,10), substr(timest
 
 ## المعايير الملزمة (من مهارة `ecommoda-html-builder`)
 
-- **معيار الجداول الموحّد**: كارت واحد (فلاتر multi-select → chips → صف النتائج →
-  الجدول)، وترتيب **٣ حالات: تصاعدي ▲ → تنازلي ▼ → بلا ترتيب**.
-  كل جداول الأداة بتتبني من `createTable()` — **متبنيش جدول بإيدك**.
-- **تاب السجل بيستخدم نفس الكومبوننت في «وضع السيرفر»** (`cfg.server`): نفس الشكل
-  والسلوك، بس الفلترة والترتيب بيحصلوا في SQL. ده مش تحسين أداء — الجدول مقسّم
-  صفحات على السيرفر، فالفلترة على الصفحة كانت بتخلي عدّاد النتائج والتصدير **كدب**.
-- **سلّم z-index**: login = 500 · أي overlay = 600 · toast = 9999 · محتوى ≤ 200.
+- **محرّك الجدول: EcoTable v1.0.0** (من `index.html` v1.1.0 — بدل `createTable()` القديم):
+  فلاتر في رأس العمود · chips · ترتيب **٣ حالات** · سحب عرض الأعمدة. الجداول الخمسة
+  (القطع · الأوردرات · الموديلات · المخزون · العملاء) بتتوصف بنفس الشكل القديم
+  (`columns` · `filters` · `searchKeys` · `defaultSort`) و`ecoClientTable()` بتترجمها للمحرّك
+  — **متبنيش جدول بإيدك ومتعدّلش المحرّك جوّه الأداة** (التعديل في المهارة + `sync.mjs`).
+  التصدير من `t.rows()` = المعروض بالظبط. أزرار الشريط والصفوف بـ `data-et-act` + `onAction`.
+- **تاب السجل = EcoTable `mode:'server'`**: الفلترة والترتيب والصفحات في SQL — نفس باراميترات
+  الـ Worker بالحرف (`tool` · `employee` · `type` CSV · `search` · `sort`/`dir` · `limit`/`offset`)؛
+  المحرّك بيسمّي الترتيب `sortBy/sortDir` و`logQueryParams()` بترجّعه `sort/dir`. قصّ التصدير بيتكشف
+  بمقارنة عدد الصفوف بـ `get_logs_count` (الـ Worker مابيرجّعش `cap/truncated`).
+- **سلّم z-index**: login = 500 · أي overlay = 600 · بانر الخروج التلقائي 9000 · toast = 9999 · محتوى ≤ 200.
+- **الإعدادات**: `WORKER SECRET` بس + إعدادات التحليل + الكاش + فحص النظام (`renderDiag` الموحّد).
+  `WORKER_URL` ثابت في §CONFIG (المفتاح القديم `scc_worker_url` مابقاش بيتقري). خروج تلقائي ٦٠ د (§IDLE-JS).
 - **عرض الأداة** Tier L = 1400px (فيها جداول وسجل).
-- **الأرقام `en-US`** والتوقيت القاهرة UTC+3. خط واحد: Noto Sans Arabic.
+- **الأرقام `en-US`** والتوقيت `Africa/Cairo` بـ `cairoParts()` (مفيش إزاحة ثابتة). خط واحد: Noto Sans Arabic،
+  والرسوم بتاخده من التوكن مرة واحدة (`applyChartDefaults`).
 
 ### ⚠️ الفحص الآلي إلزامي قبل أي تسليم
 
@@ -118,7 +125,8 @@ COALESCE(substr(datetime(substr(timestamp,1,19),'+3 hours'),1,10), substr(timest
 ```bash
 node test/harness.mjs        # 76 اختبار — الأرقام والهوية المحاسبية
 node test/make-payload.mjs   # بيولّد test/payload.json من نفس اللقطة
-node test/browser-test.mjs   # 75 فحص في متصفح حقيقي
+node test/browser-test.mjs   # 75 فحص في متصفح حقيقي على DOM الـ EcoTable (`[data-et-id]`) — PW_CHROMIUM لمسار كروميوم؛ ECO_SUITE=<suite.mjs> بيضيف checkTables على الجداول الستة
+# ⚠️ make-payload محتاج لقطة المتجر (SCC_DATA، الافتراضي /root/work/data) — من غيرها مفيش payload.json والفحص مايشتغلش
 ```
 
 **الهوية المحاسبية** اللي لازم تفضل صحيحة في كل تشغيل:
@@ -150,6 +158,7 @@ node test/browser-test.mjs   # 75 فحص في متصفح حقيقي
 
 | المهارة | الإصدار | آخر تحديث |
 |---|---|---|
+| `ecommoda-html-builder` (`index.html`) | v10.7.0 | 28-12-2026 · `index.html` v1.1.0: الجداول الستة على EcoTable v1.0.0 (السجل server) · شاشة الدخول والإعدادات والفحص على القوالب 21/22 · `WORKER_URL` ثابت · مهلة `apiRequest` ٩٠ ث · `MIN_WORKER_VERSION` + `cmpVersion` · `cairoParts` · خروج تلقائي ٦٠ د · توكنز بدل hex · `Chart.defaults` مرة واحدة. 🟡 متأجّل: chips محاور الرسوم الفئوية (chart-axis-chips.md — ليبلات `makeBar` لسه مايلة) · جداول القطع/الأوردرات/المخزون client بترسم كل الصفوف من غير صفحات (Standards #61 — فوق ~500 صف في فترة طويلة؛ الحل endpoint صفوف مقسّم في الـ Worker) |
 | `ecommoda-worker-builder` | v4.6.1 | 28-12-2026 · v1.2.0: حراسة `limit`/`offset` · `OAUTH_MAX_ATTEMPTS` · حارس السر بـ `typeof` · `extensions.cost` · سطرين التطبيق والإصدار في `diag` · التشيك v3.2 (دالة فلتر القراءة اتسمّت `logFilterWhere` بدل `logWhere` عشان التشيك مايعتبرهاش نداء كتابة) · قبلها v3.8.0: الحارس الديناميكي لقيم اللوج (الطبقة ٥ — Step 7-ج) |
 | `ecommoda-constants` | v6.5.0 (§1 API Version فقط — باقي البنود ماتراجعتش) | ترقية Shopify Admin API لـ `2026-10` · قبلها v3.1.0: جدول `log_value_alerts` (§2) وحقل `tool` لكل قيمة في `log-values.json` (§7.1) |
 | `shopify-graphql-helper` | v3.4.0 (§1B ترقية 2026-10 فقط — باقي البنود ماتراجعتش) | كل وثائق GraphQL اتفحصت على 2026-10 (probe) — PASS بعد هجرة `exchangeLineItems.lineItems` |
